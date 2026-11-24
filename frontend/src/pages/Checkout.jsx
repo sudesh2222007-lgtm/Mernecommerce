@@ -29,6 +29,7 @@ const Checkout = () => {
         image: item.image,
         price: item.price,
         product: item._id,
+        seller: item.user || item.seller || null,
       }));
 
       const { data } = await api.post("/orders", {

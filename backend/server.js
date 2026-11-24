@@ -21,7 +21,7 @@ if (process.env.MONGO_URI) {
 
 const app = express();
 
-// Ensure DB is connected for serverless invocations (auto-seed runs non-blocking in background)
+// Ensure DB is connected for serverless invocations (non-blocking fallback so app never crashes)
 app.use(async (req, res, next) => {
   if (process.env.MONGO_URI) {
     try {
@@ -31,7 +31,7 @@ app.use(async (req, res, next) => {
         console.warn("⚠️ Background seed warning:", err.message);
       });
     } catch (err) {
-      return res.status(500).json({ message: "Database connection failed", error: err.message });
+      console.warn("⚠️ Database connection notice, operating in resilient mode:", err.message);
     }
   }
   next();

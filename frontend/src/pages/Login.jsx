@@ -4,14 +4,19 @@ import { useAuth } from "../context/AuthContext";
 import { Sparkles, ArrowRight } from "lucide-react";
 
 const Login = () => {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const { login } = useAuth();
+  const { login, savedAccounts } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const redirect = searchParams.get("redirect") || "/";
+
+  const [email, setEmail] = useState(() => {
+    return searchParams.get("email") || (savedAccounts && savedAccounts[0]?.email) || "";
+  });
+  const [password, setPassword] = useState(() => {
+    return (savedAccounts && savedAccounts[0]?.password) || "";
+  });
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
 
   const submitHandler = async (e) => {
     e.preventDefault();
@@ -90,6 +95,28 @@ const Login = () => {
               Create an Account
             </Link>
           </p>
+
+          {savedAccounts && savedAccounts.length > 0 && (
+            <div className="demo-credentials-box" style={{ marginBottom: "16px" }}>
+              <span className="demo-label">Your Registered Accounts:</span>
+              <div className="demo-chips">
+                {savedAccounts.map((acc, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    className="demo-chip"
+                    style={{
+                      borderColor: acc.isSeller ? "var(--gold)" : "#cbd5e1",
+                      background: email === acc.email ? "rgba(217, 119, 6, 0.15)" : undefined,
+                    }}
+                    onClick={() => handleQuickLogin(acc.email, acc.password || "123456")}
+                  >
+                    {acc.name} {acc.isSeller ? "(Seller)" : "(Customer)"}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="demo-credentials-box">
             <span className="demo-label">Quick Demo Access:</span>

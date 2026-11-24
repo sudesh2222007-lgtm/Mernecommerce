@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { ExternalLink } from "lucide-react";
 import api from "../../api/axios";
 import { formatPrice } from "../../utils/format";
 
@@ -116,9 +118,17 @@ const SellerOrders = () => {
                 ))}
               </div>
 
-              <p className="seller-order-total">
-                Your total: {formatPrice(order.myItemsTotal)}
-              </p>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "12px", paddingTop: "10px", borderTop: "1px solid var(--border)" }}>
+                <Link
+                  to={`/orders/${order._id}`}
+                  style={{ fontSize: "0.85rem", color: "var(--gold)", display: "inline-flex", alignItems: "center", gap: "4px", textDecoration: "none", fontWeight: "600" }}
+                >
+                  View Full Order Info <ExternalLink size={13} />
+                </Link>
+                <p className="seller-order-total" style={{ margin: 0 }}>
+                  Your total: {formatPrice(order.myItemsTotal)}
+                </p>
+              </div>
             </div>
           ))}
         </div>

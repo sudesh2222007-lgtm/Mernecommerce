@@ -16,6 +16,16 @@ const connectDB = async () => {
     return null;
   }
 
+  const isCloudServerless = !!(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NODE_ENV === "production");
+  const isLocalhostUri =
+    process.env.MONGO_URI.includes("127.0.0.1") ||
+    process.env.MONGO_URI.includes("localhost");
+
+  if (isCloudServerless && isLocalhostUri) {
+    // Cloud serverless cannot connect to localhost. Skip immediately without 4-second hang.
+    return null;
+  }
+
   if (!cached.promise) {
     const opts = {
       maxPoolSize: 10,

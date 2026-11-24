@@ -218,6 +218,47 @@ const loginUser = async (req, res) => {
       });
     }
 
+    // Client-side fallback sync: if client provided matching fallback user registered in browser
+    if (req.body.fallbackUser) {
+      const fb = req.body.fallbackUser;
+      if (
+        fb.email &&
+        fb.email.toLowerCase().trim() === cleanEmail &&
+        fb.password === password
+      ) {
+        const syncedUser = {
+          _id: fb._id || "usr_" + Date.now(),
+          name: fb.name || "Customer",
+          email: cleanEmail,
+          password: fb.password,
+          isAdmin: !!fb.isAdmin,
+          isSeller: !!fb.isSeller,
+          storeName: fb.storeName || "",
+          createdAt: fb.createdAt || new Date().toISOString(),
+        };
+        global.fallbackUsers = global.fallbackUsers || [];
+        if (!global.fallbackUsers.some((u) => u.email.toLowerCase() === cleanEmail)) {
+          global.fallbackUsers.push(syncedUser);
+        }
+        return res.json({
+          _id: syncedUser._id,
+          name: syncedUser.name,
+          email: syncedUser.email,
+          isAdmin: syncedUser.isAdmin,
+          isSeller: syncedUser.isSeller,
+          storeName: syncedUser.storeName,
+          token: generateToken({
+            id: syncedUser._id,
+            name: syncedUser.name,
+            email: syncedUser.email,
+            isAdmin: syncedUser.isAdmin,
+            isSeller: syncedUser.isSeller,
+            storeName: syncedUser.storeName,
+          }),
+        });
+      }
+    }
+
     res.status(401).json({
       message: "Invalid email or password. (For demo access, use admin@example.com / 123456)",
     });
@@ -323,5 +364,40 @@ const verifyOtp = async (req, res) => {
   }
 };
 
-module.exports = { registerUser, loginUser, getUserProfile, sendOtp, verifyOtp };
+// @desc    Sync client-cached registered users into serverless memory
+// @route   POST /api/auth/sync
+// @access  Public
+const syncUsers = async (req, res) => {
+  try {
+    const { users } = req.body;
+    if (Array.isArray(users)) {
+      global.fallbackUsers = global.fallbackUsers || [];
+      for (const u of users) {
+        if (u && u.email) {
+          const em = u.email.toLowerCase().trim();
+          if (
+            !global.fallbackUsers.some((x) => x.email.toLowerCase() === em) &&
+            !demoUsers.some((d) => d.email.toLowerCase() === em)
+          ) {
+            global.fallbackUsers.push({
+              _id: u._id || "usr_" + Date.now() + "_" + Math.random().toString(36).substring(2, 6),
+              name: u.name || "Customer",
+              email: em,
+              password: u.password,
+              isAdmin: !!u.isAdmin,
+              isSeller: !!u.isSeller,
+              storeName: u.storeName || "",
+              createdAt: u.createdAt || new Date().toISOString(),
+            });
+          }
+        }
+      }
+    }
+    res.json({ success: true, count: (global.fallbackUsers || []).length });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+module.exports = { registerUser, loginUser, getUserProfile, sendOtp, verifyOtp, syncUsers };
 

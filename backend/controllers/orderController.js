@@ -142,6 +142,31 @@ const fallbackProducts = (autoSeed.sampleProducts || []).map((p, idx) => ({
   ...p,
 }));
 
+const isSellerMatch = (itemSeller, user) => {
+  if (!user) return false;
+  if (user.isAdmin) return true;
+  if (!itemSeller) return false;
+  const sellerId =
+    typeof itemSeller === "object" ? String(itemSeller._id || "") : String(itemSeller);
+  const userId = String(user._id || "");
+  const userEmail = (user.email || "").toLowerCase().trim();
+
+  if (sellerId === userId) return true;
+  if (
+    (userEmail === "seller1@example.com" || userId === "demo_seller1" || user.storeName === "Seller Store") &&
+    (sellerId === "demo_seller1" || sellerId === "seller1")
+  ) {
+    return true;
+  }
+  if (
+    (userEmail === "admin@example.com" || userId === "demo_admin") &&
+    (sellerId === "demo_admin" || sellerId === "admin")
+  ) {
+    return true;
+  }
+  return false;
+};
+
 // @desc    Create new order
 // @route   POST /api/orders
 // @access  Private
@@ -168,10 +193,12 @@ const addOrderItems = async (req, res) => {
           } catch (e) {}
         }
         if (!product) {
-          product = fallbackProducts.find(
+          const pool = [...(global.sellerProducts || []), ...fallbackProducts];
+          product = pool.find(
             (p) => String(p._id) === String(item.product)
           );
         }
+        const resolvedSeller = (product && product.user) || item.seller || null;
         if (!product) {
           // Resilient fallback: allow client-supplied name/price if product catalog was dynamic
           return {
@@ -180,7 +207,7 @@ const addOrderItems = async (req, res) => {
             image: item.image || "/images/sample.jpg",
             price: Number(item.price) || 0,
             product: item.product,
-            seller: null,
+            seller: resolvedSeller,
           };
         }
         return {
@@ -189,7 +216,7 @@ const addOrderItems = async (req, res) => {
           image: product.image,
           price: product.price,
           product: product._id,
-          seller: product.user || null,
+          seller: resolvedSeller,
         };
       })
     );
@@ -298,36 +325,40 @@ const getMyOrders = async (req, res) => {
 // @access  Private
 const getOrderById = async (req, res) => {
   try {
+    let order = null;
     if (mongoose.connection.readyState === 1) {
-      const order = await Order.findById(req.params.id).populate(
-        "user",
-        "name email mobile"
+      try {
+        order = await Order.findById(req.params.id)
+          .populate("user", "name email mobile")
+          .lean();
+      } catch (e) {}
+    }
+
+    if (!order) {
+      order = (global.fallbackOrders || []).find(
+        (o) => String(o._id) === String(req.params.id)
       );
-
-      if (order) {
-        if (
-          order.user._id.toString() !== req.user._id.toString() &&
-          !req.user.isAdmin
-        ) {
-          return res.status(403).json({ message: "Not authorized" });
-        }
-        return res.json(order);
-      }
     }
 
-    const fallback = (global.fallbackOrders || []).find(
-      (o) => String(o._id) === String(req.params.id)
-    );
-    if (fallback) {
-      return res.json(fallback);
+    if (!order) {
+      return res.status(404).json({ message: "Order not found" });
     }
 
-    res.status(404).json({ message: "Order not found" });
+    // Permission check: allow buyer, admin, or seller of any item in this order
+    const orderUserId =
+      typeof order.user === "object" ? String(order.user?._id || "") : String(order.user);
+    const isBuyer = orderUserId === String(req.user._id);
+    const isAdmin = !!req.user.isAdmin;
+    const isSellerOfOrder =
+      (req.user.isSeller || req.user.isAdmin) &&
+      (order.orderItems || []).some((item) => isSellerMatch(item.seller, req.user));
+
+    if (!isBuyer && !isAdmin && !isSellerOfOrder) {
+      return res.status(403).json({ message: "Not authorized to view this order" });
+    }
+
+    return res.json(order);
   } catch (error) {
-    const fallback = (global.fallbackOrders || []).find(
-      (o) => String(o._id) === String(req.params.id)
-    );
-    if (fallback) return res.json(fallback);
     res.status(500).json({ message: error.message });
   }
 };
@@ -473,8 +504,7 @@ const getSellerOrders = async (req, res) => {
     const scoped = allOrders
       .map((order) => {
         const myItems = (order.orderItems || []).filter((item) => {
-          if (req.user.isAdmin) return true;
-          return item.seller && String(item.seller) === String(req.user._id);
+          return isSellerMatch(item.seller, req.user);
         });
 
         if (myItems.length === 0) return null;
@@ -537,7 +567,7 @@ const updateOrderItemDelivered = async (req, res) => {
         return res.status(404).json({ message: "Order item not found" });
       }
 
-      const isOwner = item.seller && String(item.seller) === String(req.user._id);
+      const isOwner = isSellerMatch(item.seller, req.user);
       if (!isOwner && !req.user.isAdmin) {
         return res
           .status(403)
@@ -570,6 +600,12 @@ const updateOrderItemDelivered = async (req, res) => {
     );
 
     if (memItem) {
+      const isOwner = isSellerMatch(memItem.seller, req.user);
+      if (!isOwner && !req.user.isAdmin) {
+        return res
+          .status(403)
+          .json({ message: "Not authorized to update this item" });
+      }
       memItem.isDelivered = true;
       memItem.deliveredAt = new Date().toISOString();
     }

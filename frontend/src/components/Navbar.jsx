@@ -86,7 +86,7 @@ export default function Navbar() {
               onClick={() => setMobileMenuOpen(false)}
             >
               <PackageSearch size={17} />
-              <span>Orders</span>
+              <span>{userInfo.isSeller && !userInfo.isAdmin ? "My Purchases" : "Orders"}</span>
             </Link>
           )}
 
