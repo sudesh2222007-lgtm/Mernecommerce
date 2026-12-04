@@ -5,6 +5,7 @@ import api from "../api/axios";
 import { useCart } from "../context/CartContext";
 import StarRating from "../components/StarRating";
 import { formatPrice, discountPercent } from "../utils/format";
+import { getStoredProducts } from "../utils/persistentStore";
 
 const ProductDetails = () => {
   const { id } = useParams();
@@ -40,7 +41,11 @@ const ProductDetails = () => {
           } catch (e) {}
         }
       } catch (err) {
-        if (isMounted && !product) {
+        const localMatch = getStoredProducts().find((p) => String(p._id) === String(id));
+        if (isMounted && localMatch) {
+          setProduct(localMatch);
+          setError("");
+        } else if (isMounted && !product) {
           setError(err.response?.data?.message || "Product not found");
         }
       }

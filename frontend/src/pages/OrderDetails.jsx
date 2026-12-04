@@ -2,18 +2,33 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import api from "../api/axios";
 import { formatPrice } from "../utils/format";
+import {
+  getStoredOrderById,
+  markStoredOrderPaid,
+  saveStoredOrder,
+  syncOrdersToBackend,
+} from "../utils/persistentStore";
 
 const OrderDetails = () => {
   const { id } = useParams();
-  const [order, setOrder] = useState(null);
+  const [order, setOrder] = useState(() => getStoredOrderById(id));
   const [error, setError] = useState("");
 
   const fetchOrder = async () => {
     try {
+      await syncOrdersToBackend();
       const { data } = await api.get(`/orders/${id}`);
-      setOrder(data);
+      saveStoredOrder(data);
+      setOrder(getStoredOrderById(id) || data);
+      setError("");
     } catch (err) {
-      setError(err.response?.data?.message || "Could not load order");
+      const localOrder = getStoredOrderById(id);
+      if (localOrder) {
+        setOrder(localOrder);
+        setError("");
+      } else {
+        setError(err.response?.data?.message || "Could not load order");
+      }
     }
   };
 
@@ -23,8 +38,17 @@ const OrderDetails = () => {
   }, [id]);
 
   const markAsPaid = async () => {
-    await api.put(`/orders/${id}/pay`);
-    fetchOrder();
+    try {
+      markStoredOrderPaid(id);
+      const { data } = await api.put(`/orders/${id}/pay`, {
+        fallbackOrder: getStoredOrderById(id) || order,
+      });
+      saveStoredOrder(data);
+      setOrder(getStoredOrderById(id) || data);
+    } catch (err) {
+      const updated = getStoredOrderById(id);
+      if (updated) setOrder(updated);
+    }
   };
 
   if (error) return <p className="error container">{error}</p>;

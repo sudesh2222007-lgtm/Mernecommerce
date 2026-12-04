@@ -1,5 +1,9 @@
 import { createContext, useContext, useState, useEffect } from "react";
 import api from "../api/axios";
+import {
+  syncOrdersToBackend,
+  syncSellerProductsToBackend,
+} from "../utils/persistentStore";
 
 const AuthContext = createContext();
 
@@ -43,12 +47,22 @@ export const AuthProvider = ({ children }) => {
     } catch (e) {}
   };
 
-  // On mount: sync known accounts to serverless backend in background
+  // On mount: sync known accounts (and stored orders/products if logged in) to serverless backend
   useEffect(() => {
     try {
       const accounts = JSON.parse(localStorage.getItem("norra_accounts") || "[]");
       if (accounts.length > 0) {
         api.post("/auth/sync", { users: accounts }).catch(() => {});
+      }
+      const currentRaw = localStorage.getItem("userInfo");
+      if (currentRaw) {
+        const current = JSON.parse(currentRaw);
+        if (current && current.token) {
+          syncOrdersToBackend();
+          if (current.isSeller || current.isAdmin) {
+            syncSellerProductsToBackend();
+          }
+        }
       }
     } catch (e) {}
   }, []);
@@ -75,8 +89,9 @@ export const AuthProvider = ({ children }) => {
       // 2. If backend serverless container restart lost the session, check local registered cache
       if (localMatch && (!localMatch.password || localMatch.password === password)) {
         try {
-          // Re-register in background to heal backend state
+          // Re-register in background to heal backend state (preserving original _id)
           const { data: healed } = await api.post("/auth/register", {
+            _id: localMatch._id,
             name: localMatch.name,
             email: cleanEmail,
             password,

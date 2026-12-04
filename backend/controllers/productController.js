@@ -10,7 +10,10 @@ const fallbackProducts = (autoSeed.sampleProducts || []).map((p, idx) => ({
 }));
 
 const getFallbackCatalog = (category, keyword, page, pageSize) => {
-  let list = [...(global.sellerProducts || []), ...fallbackProducts];
+  const deletedSet = global.deletedProductIds || new Set();
+  let list = [...(global.sellerProducts || []), ...fallbackProducts].filter(
+    (p) => !deletedSet.has(String(p._id))
+  );
   if (category && category !== "All") {
     list = list.filter((p) => p.category && p.category.toLowerCase() === category.toLowerCase());
   }

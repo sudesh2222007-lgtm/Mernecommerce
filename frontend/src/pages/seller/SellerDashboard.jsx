@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Package, AlertTriangle, PackageX } from "lucide-react";
 import api from "../../api/axios";
+import { syncSellerProductsToBackend } from "../../utils/persistentStore";
 
 const SellerDashboard = () => {
   const [summary, setSummary] = useState(null);
@@ -10,6 +11,7 @@ const SellerDashboard = () => {
   useEffect(() => {
     const fetchSummary = async () => {
       try {
+        await syncSellerProductsToBackend();
         const { data } = await api.get("/seller/summary");
         setSummary(data);
       } catch (err) {

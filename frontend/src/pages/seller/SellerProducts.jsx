@@ -1,7 +1,14 @@
 import { useEffect, useState, useRef } from "react";
 import { Pencil, Trash2, Plus, X, Upload, Link as LinkIcon, Image as ImageIcon, Sparkles } from "lucide-react";
+import { useAuth } from "../../context/AuthContext";
 import api from "../../api/axios";
 import { formatPrice } from "../../utils/format";
+import {
+  markStoredProductDeleted,
+  mergeSellerProducts,
+  saveStoredProduct,
+  syncSellerProductsToBackend,
+} from "../../utils/persistentStore";
 
 const emptyForm = {
   name: "",
@@ -17,6 +24,7 @@ const emptyForm = {
 const CATEGORIES = ["Accessories", "Electronics", "Fashion", "Footwear", "Home & Kitchen"];
 
 const SellerProducts = () => {
+  const { userInfo } = useAuth();
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -30,11 +38,18 @@ const SellerProducts = () => {
   const fetchProducts = async () => {
     try {
       setLoading(true);
+      await syncSellerProductsToBackend();
       const { data } = await api.get("/seller/products");
-      setProducts(data);
+      setProducts(mergeSellerProducts(data, userInfo));
       setError("");
     } catch (err) {
-      setError(err.response?.data?.message || "Could not load products");
+      const local = mergeSellerProducts([], userInfo);
+      if (local.length > 0) {
+        setProducts(local);
+        setError("");
+      } else {
+        setError(err.response?.data?.message || "Could not load products");
+      }
     } finally {
       setLoading(false);
     }
@@ -131,10 +146,13 @@ const SellerProducts = () => {
         countInStock: Number(form.countInStock),
       };
 
+      await syncSellerProductsToBackend();
       if (editingId) {
-        await api.put(`/seller/products/${editingId}`, payload);
+        const { data } = await api.put(`/seller/products/${editingId}`, payload);
+        saveStoredProduct(data);
       } else {
-        await api.post("/seller/products", payload);
+        const { data } = await api.post("/seller/products", payload);
+        saveStoredProduct(data);
       }
 
       closeForm();
@@ -149,7 +167,9 @@ const SellerProducts = () => {
   const handleDelete = async (id) => {
     if (!window.confirm("Delete this product? This cannot be undone.")) return;
     try {
-      await api.delete(`/seller/products/${id}`);
+      markStoredProductDeleted(id);
+      await syncSellerProductsToBackend();
+      await api.delete(`/seller/products/${id}`).catch(() => {});
       setProducts((prev) => prev.filter((p) => p._id !== id));
     } catch (err) {
       setError(err.response?.data?.message || "Could not delete product");

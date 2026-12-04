@@ -86,8 +86,11 @@ const registerUser = async (req, res) => {
       return res.status(400).json({ message: "User already exists" });
     }
 
+    const requestedId =
+      req.body._id && String(req.body._id).startsWith("usr_") ? String(req.body._id) : null;
+
     const newUser = {
-      _id: "usr_" + Date.now() + "_" + Math.random().toString(36).substring(2, 8),
+      _id: requestedId || ("usr_" + Date.now() + "_" + Math.random().toString(36).substring(2, 8)),
       name: name.trim(),
       email: cleanEmail,
       password: password,

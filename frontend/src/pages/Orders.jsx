@@ -4,23 +4,31 @@ import { Store, ArrowRight } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import api from "../api/axios";
 import { formatPrice } from "../utils/format";
+import { mergeMyOrders, syncOrdersToBackend } from "../utils/persistentStore";
 
 const Orders = () => {
   const { userInfo } = useAuth();
-  const [orders, setOrders] = useState([]);
+  const [orders, setOrders] = useState(() => mergeMyOrders([], userInfo));
   const [error, setError] = useState("");
 
   useEffect(() => {
     const fetchOrders = async () => {
       try {
+        await syncOrdersToBackend();
         const { data } = await api.get("/orders/myorders");
-        setOrders(data);
+        setOrders(mergeMyOrders(data, userInfo));
+        setError("");
       } catch (err) {
-        setError(err.response?.data?.message || "Could not load orders");
+        const local = mergeMyOrders([], userInfo);
+        if (local.length > 0) {
+          setOrders(local);
+        } else {
+          setError(err.response?.data?.message || "Could not load orders");
+        }
       }
     };
     fetchOrders();
-  }, []);
+  }, [userInfo]);
 
   return (
     <div className="container">

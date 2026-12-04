@@ -135,23 +135,33 @@ const defaultSampleOrders = [
 global.fallbackOrders =
   global.fallbackOrders && global.fallbackOrders.length > 0
     ? global.fallbackOrders
-    : defaultSampleOrders;
+    : JSON.parse(JSON.stringify(defaultSampleOrders));
 
 const fallbackProducts = (autoSeed.sampleProducts || []).map((p, idx) => ({
   _id: `norra_sample_${idx + 1}`,
   ...p,
 }));
 
-const isSellerMatch = (itemSeller, user) => {
+const getOrderUserId = (orderUser) => {
+  if (!orderUser) return "";
+  return typeof orderUser === "object" ? String(orderUser._id || "") : String(orderUser);
+};
+
+const isSellerMatch = (itemSeller, user, item = null) => {
   if (!user) return false;
   if (user.isAdmin) return true;
+
+  const userEmail = (user.email || "").toLowerCase().trim();
+  if (item && item.sellerEmail && userEmail && item.sellerEmail.toLowerCase().trim() === userEmail) {
+    return true;
+  }
+
   if (!itemSeller) return false;
   const sellerId =
     typeof itemSeller === "object" ? String(itemSeller._id || "") : String(itemSeller);
   const userId = String(user._id || "");
-  const userEmail = (user.email || "").toLowerCase().trim();
 
-  if (sellerId === userId) return true;
+  if (sellerId && userId && sellerId === userId) return true;
   if (
     (userEmail === "seller1@example.com" || userId === "demo_seller1" || user.storeName === "Seller Store") &&
     (sellerId === "demo_seller1" || sellerId === "seller1")
@@ -198,7 +208,11 @@ const addOrderItems = async (req, res) => {
             (p) => String(p._id) === String(item.product)
           );
         }
-        const resolvedSeller = (product && product.user) || item.seller || null;
+        const rawSeller = (product && product.user) || item.seller || null;
+        const resolvedSeller =
+          rawSeller && typeof rawSeller === "object" ? rawSeller._id || null : rawSeller;
+        const resolvedSellerEmail =
+          (product && product.sellerEmail) || item.sellerEmail || "";
         if (!product) {
           // Resilient fallback: allow client-supplied name/price if product catalog was dynamic
           return {
@@ -208,6 +222,7 @@ const addOrderItems = async (req, res) => {
             price: Number(item.price) || 0,
             product: item.product,
             seller: resolvedSeller,
+            sellerEmail: resolvedSellerEmail,
           };
         }
         return {
@@ -217,6 +232,7 @@ const addOrderItems = async (req, res) => {
           price: product.price,
           product: product._id,
           seller: resolvedSeller,
+          sellerEmail: resolvedSellerEmail,
         };
       })
     );
@@ -268,13 +284,20 @@ const addOrderItems = async (req, res) => {
     }
 
     // Fallback in-memory order for offline preview
+    const nowTs = Date.now();
+    const fallbackItems = resolvedItems.map((it, idx) => ({
+      _id: it._id || `item_${nowTs}_${idx}_${Math.random().toString(36).substring(2, 5)}`,
+      isDelivered: false,
+      ...it,
+    }));
+
     const fallbackOrder = {
-      _id: "ord_" + Date.now() + "_" + Math.random().toString(36).substring(2, 7),
+      _id: "ord_" + nowTs + "_" + Math.random().toString(36).substring(2, 7),
       user: req.user._id,
       buyerName: req.user.name || "Customer",
       buyerEmail: req.user.email || "",
       buyerMobile: mobile,
-      orderItems: resolvedItems,
+      orderItems: fallbackItems,
       shippingAddress: fullShippingAddress,
       paymentMethod,
       itemsPrice,
@@ -289,7 +312,7 @@ const addOrderItems = async (req, res) => {
     global.fallbackOrders =
       global.fallbackOrders && global.fallbackOrders.length > 0
         ? global.fallbackOrders
-        : [...defaultSampleOrders];
+        : JSON.parse(JSON.stringify(defaultSampleOrders));
     global.fallbackOrders.unshift(fallbackOrder);
     return res.status(201).json(fallbackOrder);
   } catch (error) {
@@ -301,22 +324,41 @@ const addOrderItems = async (req, res) => {
 // @route   GET /api/orders/myorders
 // @access  Private
 const getMyOrders = async (req, res) => {
+  const userId = String(req.user._id || "");
+  const userEmail = (req.user.email || "").toLowerCase().trim();
+  const filterMemOrders = () =>
+    (global.fallbackOrders || [])
+      .filter((o) => {
+        const oid = getOrderUserId(o.user);
+        const obuyerEmail = (
+          o.buyerEmail || (typeof o.user === "object" ? o.user?.email : "") || ""
+        )
+          .toLowerCase()
+          .trim();
+        return (oid && oid === userId) || (userEmail && obuyerEmail === userEmail);
+      })
+      .sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+
   try {
+    let dbOrders = [];
     if (mongoose.connection.readyState === 1) {
-      const orders = await Order.find({ user: req.user._id }).sort({
-        createdAt: -1,
-      });
-      return res.json(orders);
+      dbOrders = await Order.find({ user: req.user._id })
+        .sort({ createdAt: -1 })
+        .lean();
     }
-    const memOrders = (global.fallbackOrders || []).filter(
-      (o) => String(o.user) === String(req.user._id)
+    const memOrders = filterMemOrders();
+    const map = new Map();
+    for (const o of [...dbOrders, ...memOrders]) {
+      if (o && o._id && !map.has(String(o._id))) {
+        map.set(String(o._id), o);
+      }
+    }
+    const result = Array.from(map.values()).sort(
+      (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
     );
-    res.json(memOrders);
+    return res.json(result);
   } catch (error) {
-    const memOrders = (global.fallbackOrders || []).filter(
-      (o) => String(o.user) === String(req.user._id)
-    );
-    res.json(memOrders);
+    res.json(filterMemOrders());
   }
 };
 
@@ -345,13 +387,19 @@ const getOrderById = async (req, res) => {
     }
 
     // Permission check: allow buyer, admin, or seller of any item in this order
-    const orderUserId =
-      typeof order.user === "object" ? String(order.user?._id || "") : String(order.user);
-    const isBuyer = orderUserId === String(req.user._id);
+    const orderUserId = getOrderUserId(order.user);
+    const orderEmail = (
+      order.buyerEmail || (typeof order.user === "object" ? order.user?.email : "") || ""
+    )
+      .toLowerCase()
+      .trim();
+    const userEmail = (req.user.email || "").toLowerCase().trim();
+    const isBuyer =
+      orderUserId === String(req.user._id) || (userEmail && orderEmail === userEmail);
     const isAdmin = !!req.user.isAdmin;
     const isSellerOfOrder =
       (req.user.isSeller || req.user.isAdmin) &&
-      (order.orderItems || []).some((item) => isSellerMatch(item.seller, req.user));
+      (order.orderItems || []).some((item) => isSellerMatch(item.seller, req.user, item));
 
     if (!isBuyer && !isAdmin && !isSellerOfOrder) {
       return res.status(403).json({ message: "Not authorized to view this order" });
@@ -368,17 +416,33 @@ const getOrderById = async (req, res) => {
 // @access  Private
 const updateOrderToPaid = async (req, res) => {
   try {
-    const order = await Order.findById(req.params.id);
+    if (mongoose.connection.readyState === 1) {
+      try {
+        const order = await Order.findById(req.params.id);
+        if (order) {
+          order.isPaid = true;
+          order.paidAt = Date.now();
+          const updatedOrder = await order.save();
+          return res.json(updatedOrder);
+        }
+      } catch (e) {}
+    }
 
-    if (!order) {
+    global.fallbackOrders = global.fallbackOrders || JSON.parse(JSON.stringify(defaultSampleOrders));
+    let memOrder = global.fallbackOrders.find(
+      (o) => String(o._id) === String(req.params.id)
+    );
+    if (!memOrder && req.body && req.body.fallbackOrder) {
+      memOrder = { ...req.body.fallbackOrder, _id: req.params.id };
+      global.fallbackOrders.unshift(memOrder);
+    }
+    if (!memOrder) {
       return res.status(404).json({ message: "Order not found" });
     }
 
-    order.isPaid = true;
-    order.paidAt = Date.now();
-
-    const updatedOrder = await order.save();
-    res.json(updatedOrder);
+    memOrder.isPaid = true;
+    memOrder.paidAt = new Date().toISOString();
+    return res.json(memOrder);
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -389,17 +453,32 @@ const updateOrderToPaid = async (req, res) => {
 // @access  Private/Admin
 const updateOrderToDelivered = async (req, res) => {
   try {
-    const order = await Order.findById(req.params.id);
-
-    if (!order) {
-      return res.status(404).json({ message: "Order not found" });
+    if (mongoose.connection.readyState === 1) {
+      try {
+        const order = await Order.findById(req.params.id);
+        if (order) {
+          order.isDelivered = true;
+          order.deliveredAt = Date.now();
+          const updatedOrder = await order.save();
+          return res.json(updatedOrder);
+        }
+      } catch (e) {}
     }
 
-    order.isDelivered = true;
-    order.deliveredAt = Date.now();
-
-    const updatedOrder = await order.save();
-    res.json(updatedOrder);
+    global.fallbackOrders = global.fallbackOrders || JSON.parse(JSON.stringify(defaultSampleOrders));
+    const memOrder = global.fallbackOrders.find(
+      (o) => String(o._id) === String(req.params.id)
+    );
+    if (!memOrder) {
+      return res.status(404).json({ message: "Order not found" });
+    }
+    memOrder.isDelivered = true;
+    memOrder.deliveredAt = new Date().toISOString();
+    (memOrder.orderItems || []).forEach((i) => {
+      i.isDelivered = true;
+      i.deliveredAt = memOrder.deliveredAt;
+    });
+    return res.json(memOrder);
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -504,7 +583,7 @@ const getSellerOrders = async (req, res) => {
     const scoped = allOrders
       .map((order) => {
         const myItems = (order.orderItems || []).filter((item) => {
-          return isSellerMatch(item.seller, req.user);
+          return isSellerMatch(item.seller, req.user, item);
         });
 
         if (myItems.length === 0) return null;
@@ -514,7 +593,7 @@ const getSellerOrders = async (req, res) => {
         return {
           _id: order._id,
           user: {
-            _id: typeof order.user === "object" ? order.user?._id : order.user,
+            _id: getOrderUserId(order.user),
             name: buyerInfo.name,
             email: buyerInfo.email,
             mobile: buyerInfo.mobile,
@@ -567,7 +646,7 @@ const updateOrderItemDelivered = async (req, res) => {
         return res.status(404).json({ message: "Order item not found" });
       }
 
-      const isOwner = isSellerMatch(item.seller, req.user);
+      const isOwner = isSellerMatch(item.seller, req.user, item);
       if (!isOwner && !req.user.isAdmin) {
         return res
           .status(403)
@@ -587,20 +666,32 @@ const updateOrderItemDelivered = async (req, res) => {
     }
 
     // In-memory fallback order update
-    const memOrder = (global.fallbackOrders || []).find(
+    global.fallbackOrders =
+      global.fallbackOrders && global.fallbackOrders.length > 0
+        ? global.fallbackOrders
+        : JSON.parse(JSON.stringify(defaultSampleOrders));
+
+    let memOrder = global.fallbackOrders.find(
       (o) => String(o._id) === String(req.params.id)
     );
+
+    if (!memOrder && req.body && req.body.fallbackOrder) {
+      memOrder = { ...req.body.fallbackOrder, _id: req.params.id };
+      global.fallbackOrders.unshift(memOrder);
+    }
 
     if (!memOrder) {
       return res.status(404).json({ message: "Order not found" });
     }
 
     const memItem = (memOrder.orderItems || []).find(
-      (i) => String(i._id || i.product) === String(req.params.itemId)
+      (i) =>
+        String(i._id || "") === String(req.params.itemId) ||
+        String(i.product || "") === String(req.params.itemId)
     );
 
     if (memItem) {
-      const isOwner = isSellerMatch(memItem.seller, req.user);
+      const isOwner = isSellerMatch(memItem.seller, req.user, memItem);
       if (!isOwner && !req.user.isAdmin) {
         return res
           .status(403)
@@ -621,6 +712,70 @@ const updateOrderItemDelivered = async (req, res) => {
   }
 };
 
+// @desc    Sync client-persisted fallback orders into serverless memory
+// @route   POST /api/orders/sync
+// @access  Private
+const syncOrders = async (req, res) => {
+  try {
+    const { orders } = req.body;
+    global.fallbackOrders =
+      global.fallbackOrders && global.fallbackOrders.length > 0
+        ? global.fallbackOrders
+        : JSON.parse(JSON.stringify(defaultSampleOrders));
+
+    if (Array.isArray(orders)) {
+      for (const incoming of orders) {
+        if (!incoming || !incoming._id) continue;
+        const idx = global.fallbackOrders.findIndex(
+          (o) => String(o._id) === String(incoming._id)
+        );
+        if (idx === -1) {
+          global.fallbackOrders.push(incoming);
+        } else {
+          // Merge paid/delivered states monotonically (true wins)
+          const existing = global.fallbackOrders[idx];
+          if (incoming.isPaid && !existing.isPaid) {
+            existing.isPaid = true;
+            existing.paidAt = incoming.paidAt || new Date().toISOString();
+          }
+          if (incoming.isDelivered && !existing.isDelivered) {
+            existing.isDelivered = true;
+            existing.deliveredAt = incoming.deliveredAt || new Date().toISOString();
+          }
+          if (Array.isArray(incoming.orderItems) && Array.isArray(existing.orderItems)) {
+            existing.orderItems = existing.orderItems.map((exItem) => {
+              const incItem = incoming.orderItems.find(
+                (i) =>
+                  (exItem._id && i._id && String(i._id) === String(exItem._id)) ||
+                  (exItem.product && i.product && String(i.product) === String(exItem.product))
+              );
+              if (incItem && incItem.isDelivered && !exItem.isDelivered) {
+                return {
+                  ...exItem,
+                  isDelivered: true,
+                  deliveredAt: incItem.deliveredAt || new Date().toISOString(),
+                };
+              }
+              return exItem;
+            });
+            if (existing.orderItems.every((i) => i.isDelivered)) {
+              existing.isDelivered = true;
+              existing.deliveredAt = existing.deliveredAt || new Date().toISOString();
+            }
+          }
+        }
+      }
+      global.fallbackOrders.sort(
+        (a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
+      );
+    }
+
+    res.json({ success: true, count: global.fallbackOrders.length });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
 module.exports = {
   addOrderItems,
   getMyOrders,
@@ -630,4 +785,5 @@ module.exports = {
   getOrders,
   getSellerOrders,
   updateOrderItemDelivered,
+  syncOrders,
 };

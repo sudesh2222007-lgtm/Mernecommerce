@@ -1,40 +1,62 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { ExternalLink } from "lucide-react";
+import { useAuth } from "../../context/AuthContext";
 import api from "../../api/axios";
 import { formatPrice } from "../../utils/format";
+import {
+  getStoredOrderById,
+  markStoredOrderItemDelivered,
+  mergeSellerOrders,
+  syncOrdersToBackend,
+} from "../../utils/persistentStore";
 
 const SellerOrders = () => {
-  const [orders, setOrders] = useState([]);
+  const { userInfo } = useAuth();
+  const [orders, setOrders] = useState(() => mergeSellerOrders([], userInfo));
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const fetchOrders = async () => {
+  const fetchOrders = useCallback(async () => {
     try {
       setLoading(true);
+      await syncOrdersToBackend();
       const { data } = await api.get("/seller/orders");
-      const sorted = (Array.isArray(data) ? [...data] : []).sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-      );
-      setOrders(sorted);
+      const merged = mergeSellerOrders(data, userInfo);
+      setOrders(merged);
       setError("");
     } catch (err) {
-      setError(err.response?.data?.message || "Could not load orders");
+      const localMerged = mergeSellerOrders([], userInfo);
+      if (localMerged.length > 0) {
+        setOrders(localMerged);
+        setError("");
+      } else {
+        setError(err.response?.data?.message || "Could not load orders");
+      }
     } finally {
       setLoading(false);
     }
-  };
+  }, [userInfo]);
 
   useEffect(() => {
     fetchOrders();
-  }, []);
+  }, [fetchOrders]);
 
   const markDelivered = async (orderId, itemId) => {
     try {
-      await api.put(`/seller/orders/${orderId}/items/${itemId}/deliver`);
-      fetchOrders();
+      markStoredOrderItemDelivered(orderId, itemId);
+      const localOrder = getStoredOrderById(orderId) || orders.find((o) => String(o._id) === String(orderId));
+      await api.put(`/seller/orders/${orderId}/items/${itemId}/deliver`, {
+        fallbackOrder: localOrder,
+      });
+      await fetchOrders();
     } catch (err) {
-      setError(err.response?.data?.message || "Could not update item");
+      const localMerged = mergeSellerOrders(orders, userInfo);
+      if (localMerged.length > 0) {
+        setOrders(localMerged);
+      } else {
+        setError(err.response?.data?.message || "Could not update item");
+      }
     }
   };
 
@@ -93,29 +115,33 @@ const SellerOrders = () => {
               </p>
 
               <div className="seller-order-items">
-                {order.orderItems.map((item) => (
-                  <div key={item._id} className="cart-item">
-                    <img
-                      src={item.image}
-                      alt={item.name}
-                      onError={(e) => {
-                        e.target.onerror = null;
-                        e.target.src = "https://images.unsplash.com/photo-1544923246-77307dd654cb?auto=format&fit=crop&w=800&q=80";
-                      }}
-                    />
-                    <span>{item.name}</span>
-                    <span>
-                      {item.qty} x {formatPrice(item.price)}
-                    </span>
-                    {item.isDelivered ? (
-                      <span className="off-tag">Delivered</span>
-                    ) : (
-                      <button onClick={() => markDelivered(order._id, item._id)}>
-                        Mark as Delivered
-                      </button>
-                    )}
-                  </div>
-                ))}
+                {order.orderItems.map((item, itemIdx) => {
+                  const itemKey = item._id || item.product || itemIdx;
+                  const targetItemId = item._id || item.product;
+                  return (
+                    <div key={itemKey} className="cart-item">
+                      <img
+                        src={item.image}
+                        alt={item.name}
+                        onError={(e) => {
+                          e.target.onerror = null;
+                          e.target.src = "https://images.unsplash.com/photo-1544923246-77307dd654cb?auto=format&fit=crop&w=800&q=80";
+                        }}
+                      />
+                      <span>{item.name}</span>
+                      <span>
+                        {item.qty} x {formatPrice(item.price)}
+                      </span>
+                      {item.isDelivered ? (
+                        <span className="off-tag">Delivered</span>
+                      ) : (
+                        <button onClick={() => markDelivered(order._id, targetItemId)}>
+                          Mark as Delivered
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
 
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "12px", paddingTop: "10px", borderTop: "1px solid var(--border)" }}>

@@ -2,6 +2,7 @@ import { useEffect, useState, useRef, useCallback } from "react";
 import { Search, Sparkles } from "lucide-react";
 import api from "../api/axios";
 import ProductCard from "../components/ProductCard";
+import { mergeCatalogProducts } from "../utils/persistentStore";
 
 const CATEGORIES = [
   "All",
@@ -86,8 +87,8 @@ const Home = () => {
       const url = queryParams ? `/products?${queryParams}` : "/products";
 
       const { data } = await api.get(url);
-      const fetchedProducts = data.products || [];
-      
+      const fetchedProducts = mergeCatalogProducts(data.products || [], category, search);
+
       setProducts(fetchedProducts);
       setCache(cacheKey, { products: fetchedProducts });
       setError("");

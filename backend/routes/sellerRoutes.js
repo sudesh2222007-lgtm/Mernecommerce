@@ -6,6 +6,7 @@ const {
   updateMyProduct,
   deleteMyProduct,
   getSellerSummary,
+  syncSellerProducts,
 } = require("../controllers/sellerController");
 const { getSellerOrders, updateOrderItemDelivered } = require("../controllers/orderController");
 const { protect, seller } = require("../middleware/authMiddleware");
@@ -15,6 +16,7 @@ router.use(protect, seller);
 
 router.route("/summary").get(getSellerSummary);
 
+router.route("/products/sync").post(syncSellerProducts);
 router.route("/products").get(getMyProducts).post(createMyProduct);
 router.route("/products/:id").put(updateMyProduct).delete(deleteMyProduct);
 

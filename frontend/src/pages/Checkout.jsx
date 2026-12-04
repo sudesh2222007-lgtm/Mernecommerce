@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import api from "../api/axios";
 import { useCart } from "../context/CartContext";
 import { formatPrice } from "../utils/format";
+import { saveStoredOrder } from "../utils/persistentStore";
 
 const Checkout = () => {
   const { cartItems, itemsPrice, clearCart } = useCart();
@@ -23,14 +24,20 @@ const Checkout = () => {
   const placeOrderHandler = async (e) => {
     e.preventDefault();
     try {
-      const orderItems = cartItems.map((item) => ({
-        name: item.name,
-        qty: item.qty,
-        image: item.image,
-        price: item.price,
-        product: item._id,
-        seller: item.user || item.seller || null,
-      }));
+      const orderItems = cartItems.map((item) => {
+        const rawSeller = item.user || item.seller || null;
+        const sellerId =
+          rawSeller && typeof rawSeller === "object" ? rawSeller._id || null : rawSeller;
+        return {
+          name: item.name,
+          qty: item.qty,
+          image: item.image,
+          price: item.price,
+          product: item._id,
+          seller: sellerId,
+          sellerEmail: item.sellerEmail || "",
+        };
+      });
 
       const { data } = await api.post("/orders", {
         orderItems,
@@ -43,6 +50,7 @@ const Checkout = () => {
         totalPrice,
       });
 
+      saveStoredOrder(data);
       clearCart();
       navigate(`/orders/${data._id}`);
     } catch (err) {

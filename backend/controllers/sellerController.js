@@ -3,6 +3,7 @@ const Product = require("../models/Product");
 const autoSeed = require("../utils/autoSeed");
 
 global.sellerProducts = global.sellerProducts || [];
+global.deletedProductIds = global.deletedProductIds || new Set();
 
 const fallbackCatalog = (autoSeed.sampleProducts || []).map((p, idx) => ({
   _id: `norra_sample_${idx + 1}`,
@@ -10,18 +11,38 @@ const fallbackCatalog = (autoSeed.sampleProducts || []).map((p, idx) => ({
   createdAt: new Date().toISOString(),
 }));
 
+const isProductOwner = (product, user) => {
+  if (!user) return false;
+  if (user.isAdmin) return true;
+  const uid = String(user._id || "");
+  const uemail = (user.email || "").toLowerCase().trim();
+  if (product.sellerEmail && uemail && product.sellerEmail.toLowerCase().trim() === uemail) {
+    return true;
+  }
+  const puser = typeof product.user === "object" ? String(product.user?._id || "") : String(product.user || "");
+  if (puser && uid && puser === uid) return true;
+  if (
+    (uemail === "seller1@example.com" || uid === "demo_seller1") &&
+    (puser === "demo_seller1" || puser === "seller1")
+  ) {
+    return true;
+  }
+  return false;
+};
+
 const getSellerCatalog = (user) => {
   if (!user) return [];
   const uid = String(user._id);
+  const notDeleted = (p) => !(global.deletedProductIds && global.deletedProductIds.has(String(p._id)));
   // Match by user._id or fallback demo ids
   if (user.isAdmin || uid === "demo_admin") {
     // Admin has access to their atelier creations as well as overview
     const adminItems = fallbackCatalog.filter(
-      (p) => String(p.user) === "demo_admin" || String(p.user) === uid
+      (p) => notDeleted(p) && (String(p.user) === "demo_admin" || String(p.user) === uid)
     );
-    return adminItems.length > 0 ? adminItems : fallbackCatalog;
+    return adminItems.length > 0 ? adminItems : fallbackCatalog.filter(notDeleted);
   }
-  return fallbackCatalog.filter((p) => String(p.user) === uid);
+  return fallbackCatalog.filter((p) => notDeleted(p) && isProductOwner(p, user));
 };
 
 // @desc    Get products belonging to the logged-in seller
@@ -44,8 +65,9 @@ const getMyProducts = async (req, res) => {
 
     const sellerCatalog = getSellerCatalog(req.user);
 
+    const deletedSet = global.deletedProductIds || new Set();
     const memProducts = (global.sellerProducts || []).filter((p) =>
-      req.user.isAdmin ? true : String(p.user) === String(req.user._id)
+      isProductOwner(p, req.user) && !deletedSet.has(String(p._id))
     );
 
     // Merge: DB items, seller's catalog products, and created in-memory items (dedup by _id)
@@ -54,7 +76,7 @@ const getMyProducts = async (req, res) => {
     const deduped = combined
       .filter((p) => {
         const id = String(p._id);
-        if (seen.has(id)) return false;
+        if (seen.has(id) || deletedSet.has(id)) return false;
         seen.add(id);
         return true;
       })
@@ -112,6 +134,7 @@ const createMyProduct = async (req, res) => {
     const newProduct = {
       _id: "prod_" + Date.now() + "_" + Math.random().toString(36).substring(2, 7),
       user: req.user._id,
+      sellerEmail: req.user.email || "",
       name,
       price: Number(price),
       mrp: Number(mrp) || Number(price),
@@ -168,8 +191,7 @@ const updateMyProduct = async (req, res) => {
 
     const mem = (global.sellerProducts || []).find((p) => String(p._id) === String(req.params.id));
     if (mem) {
-      const isOwner = mem.user && String(mem.user) === String(req.user._id);
-      if (!isOwner && !req.user.isAdmin) {
+      if (!isProductOwner(mem, req.user)) {
         return res
           .status(403)
           .json({ message: "You can only edit your own products" });
@@ -188,6 +210,31 @@ const updateMyProduct = async (req, res) => {
       mem.countInStock = countInStock !== undefined ? Number(countInStock) : mem.countInStock;
 
       return res.json(mem);
+    }
+
+    const sampleItem = fallbackCatalog.find((p) => String(p._id) === String(req.params.id));
+    if (sampleItem) {
+      if (!isProductOwner(sampleItem, req.user)) {
+        return res
+          .status(403)
+          .json({ message: "You can only edit your own products" });
+      }
+      const { name, price, mrp, description, image, brand, category, countInStock } =
+        req.body;
+      const updated = {
+        ...sampleItem,
+        name: name ?? sampleItem.name,
+        price: price !== undefined ? Number(price) : sampleItem.price,
+        mrp: mrp !== undefined ? Number(mrp) : sampleItem.mrp,
+        description: description ?? sampleItem.description,
+        image: image ?? sampleItem.image,
+        brand: brand ?? sampleItem.brand,
+        category: category ?? sampleItem.category,
+        countInStock: countInStock !== undefined ? Number(countInStock) : sampleItem.countInStock,
+      };
+      global.sellerProducts = global.sellerProducts || [];
+      global.sellerProducts.unshift(updated);
+      return res.json(updated);
     }
 
     res.status(404).json({ message: "Product not found" });
@@ -224,13 +271,26 @@ const deleteMyProduct = async (req, res) => {
     );
     if (idx !== -1) {
       const mem = global.sellerProducts[idx];
-      const isOwner = mem.user && String(mem.user) === String(req.user._id);
-      if (!isOwner && !req.user.isAdmin) {
+      if (!isProductOwner(mem, req.user)) {
         return res
           .status(403)
           .json({ message: "You can only delete your own products" });
       }
       global.sellerProducts.splice(idx, 1);
+      global.deletedProductIds = global.deletedProductIds || new Set();
+      global.deletedProductIds.add(String(req.params.id));
+      return res.json({ message: "Product removed" });
+    }
+
+    const sampleItem = fallbackCatalog.find((p) => String(p._id) === String(req.params.id));
+    if (sampleItem) {
+      if (!isProductOwner(sampleItem, req.user)) {
+        return res
+          .status(403)
+          .json({ message: "You can only delete your own products" });
+      }
+      global.deletedProductIds = global.deletedProductIds || new Set();
+      global.deletedProductIds.add(String(req.params.id));
       return res.json({ message: "Product removed" });
     }
 
@@ -256,15 +316,15 @@ const getSellerSummary = async (req, res) => {
     }
 
     const sellerCatalog = getSellerCatalog(req.user);
-
+    const deletedSet = global.deletedProductIds || new Set();
     const memProducts = (global.sellerProducts || []).filter((p) =>
-      req.user.isAdmin ? true : String(p.user) === String(req.user._id)
+      isProductOwner(p, req.user) && !deletedSet.has(String(p._id))
     );
     const combined = [...products, ...sellerCatalog, ...memProducts];
     const seen = new Set();
     const deduped = combined.filter((p) => {
       const id = String(p._id);
-      if (seen.has(id)) return false;
+      if (seen.has(id) || deletedSet.has(id)) return false;
       seen.add(id);
       return true;
     });
@@ -286,10 +346,39 @@ const getSellerSummary = async (req, res) => {
   }
 };
 
+// @desc    Sync client-cached seller products & deletions into serverless memory
+// @route   POST /api/seller/products/sync
+// @access  Private/Seller
+const syncSellerProducts = async (req, res) => {
+  try {
+    const { products, deletedIds } = req.body;
+    global.deletedProductIds = global.deletedProductIds || new Set();
+    if (Array.isArray(deletedIds)) {
+      deletedIds.forEach((id) => global.deletedProductIds.add(String(id)));
+    }
+    global.sellerProducts = global.sellerProducts || [];
+    if (Array.isArray(products)) {
+      for (const p of products) {
+        if (!p || !p._id || global.deletedProductIds.has(String(p._id))) continue;
+        const idx = global.sellerProducts.findIndex((x) => String(x._id) === String(p._id));
+        if (idx === -1) {
+          global.sellerProducts.unshift(p);
+        } else {
+          global.sellerProducts[idx] = { ...global.sellerProducts[idx], ...p };
+        }
+      }
+    }
+    res.json({ success: true, count: global.sellerProducts.length });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
 module.exports = {
   getMyProducts,
   createMyProduct,
   updateMyProduct,
   deleteMyProduct,
   getSellerSummary,
+  syncSellerProducts,
 };
