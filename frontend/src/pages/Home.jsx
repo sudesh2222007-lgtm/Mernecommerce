@@ -143,10 +143,6 @@ const Home = () => {
             <Sparkles size={12} className="text-gold" />
             <span>NORRA ATELIER • SPRING 2026</span>
           </div>
-          <h1 className="hero-title">Curated Elegance for Modern Living</h1>
-          <p className="hero-subtitle">
-            Explore handcrafted fashion, high-fidelity tech, and iconic essentials defined by timeless craft.
-          </p>
 
           <form onSubmit={handleSearchSubmit} className="hero-search">
             <Search size={20} className="search-icon" />

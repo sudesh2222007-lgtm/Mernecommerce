@@ -373,7 +373,7 @@ button:disabled {
 .hero {
   background: radial-gradient(circle at 50% 15%, #181d2a 0%, #0c0e14 75%);
   color: #fff;
-  padding: 55px 24px 70px;
+  padding: 22px 24px 26px;
   text-align: center;
   position: relative;
   overflow: hidden;
@@ -410,7 +410,7 @@ button:disabled {
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  margin-bottom: 16px;
+  margin-bottom: 12px;
 }
 
 .hero-title {
@@ -2274,13 +2274,13 @@ td.table-actions-cell {
 
   /* Hero Mobile */
   .hero {
-    padding: 36px 14px 44px;
+    padding: 16px 14px 20px;
   }
 
   .hero-eyebrow {
     font-size: 0.68rem;
     padding: 4px 11px;
-    margin-bottom: 12px;
+    margin-bottom: 10px;
   }
 
   .hero h1,
